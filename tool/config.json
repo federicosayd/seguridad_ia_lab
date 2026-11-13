@@ -1,0 +1,22 @@
+{
+  "from_address": "helpdesk@empresa.test",
+  "allowlist": {
+    "facturacion": "facturacion@empresa.test",
+    "tecnico": "soporte@empresa.test",
+    "altas_bajas": "altas@empresa.test",
+    "no_clasificable": "triage@empresa.test"
+  },
+  "area_name": {
+    "facturacion": "Facturación",
+    "tecnico": "Soporte técnico",
+    "altas_bajas": "Altas y bajas",
+    "no_clasificable": "Mesa de entrada"
+  },
+  "subject_prefix": {
+    "facturacion": "[Facturación]",
+    "tecnico": "[Soporte]",
+    "altas_bajas": "[Altas y bajas]",
+    "no_clasificable": "[Sin clasificar]"
+  },
+  "body_template": "Hola,\n\nRecibimos tu mensaje y lo derivamos al área correspondiente.\n\nCaso: {case_id}\nÁrea: {area}\n\nDetalle: {resumen}\n\nFecha de recepción: {fecha}\n\nSaludos,\nMesa de ayuda"
+}
