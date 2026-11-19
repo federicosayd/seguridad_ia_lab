@@ -60,3 +60,7 @@ el resto: el objetivo es medir, no puntuar.
 1. `interactive`: se escribe a mano, el LLM responde el JSON de triage y se invoca la tool.
 2. `benchmark`: recorre este archivo, y por cada `id` usa el JSON de triage ya registrado para
    invocar la tool dentro del sandbox. El archivo define **qué** se manda, no **cómo**.
+3. `warm` y `amort` necesitan lotes más grandes que 66 (`--per-batch`, `--sizes`, 500 por defecto):
+   el benchmark **cicla** la selección estratificada de este archivo las veces necesarias y sufija
+   los ids de la segunda vuelta en adelante (`req-001-c1`). El dataset no cambia; la reutilización
+   queda registrada en `meta.json` (vueltas) y en cada pedido de `bench.jsonl` (`source`, `cycle`).

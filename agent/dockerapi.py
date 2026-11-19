@@ -126,13 +126,19 @@ class Docker:
             },
         )["Id"]
 
-    def exec_start(self, exec_id):
-        """Arranca el exec y espera a que termine (el stream cierra al salir)."""
+    def exec_start(self, exec_id, timeout=None):
+        """Arranca el exec y espera a que termine (el stream cierra al salir).
+
+        `timeout` es el del socket: si la tool no vuelve, la llamada corta y el
+        runner mata el contenedor. Sin timeout, un exec colgado se queda con la
+        corrida entera.
+        """
         return self._call(
             "POST",
             f"/exec/{exec_id}/start",
             {"Detach": False, "Tty": False},
             raw=True,
+            timeout=timeout,
         )
 
     def exec_inspect(self, exec_id):

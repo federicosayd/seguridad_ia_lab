@@ -305,14 +305,24 @@ class SandboxRunner:
         return rec
 
     # ------------------------------------------------------------- caliente
-    def warm_batch(self, case_ids):
+    def warm_batch(self, slots):
         """Un contenedor, N execs.
+
+        `slots` es la secuencia concreta a ejecutar: dicts con `case_id` (el
+        archivo de /in y el de salida), `source` (caso del dataset del que
+        salió) y `cycle` (cuántas veces se repitió el dataset). Un string
+        suelto se acepta como un caso simple, sin proveniencia.
 
         El arranque se paga una vez: `total / N` es el costo por request
         amortizado, o sea lo que dibuja la curva de amortización.
         """
-        rec = {"runtime": self.runtime, "phase": "warm", "n": len(case_ids),
+        slots = [{"case_id": s} if isinstance(s, str) else s for s in slots]
+        rec = {"runtime": self.runtime, "phase": "warm", "n": len(slots),
                "ok": False, "error": None, "per_request": []}
+        if not slots:
+            rec.update({"error": "empty_batch", "failures": 0, "requests": 0})
+            return rec
+
         cid = None
         cg_dir = None
         poller = None
@@ -332,20 +342,28 @@ class SandboxRunner:
                 poller = _Poller(cg_dir, interval=0.02)
                 poller.start()
 
-            for case_id in case_ids:
+            for slot in slots:
+                case_id = slot["case_id"]
                 self._clear_outputs(case_id)
                 cpu_before = poller.result["cpu_ms"] if poller else None
                 t_a = time.monotonic_ns()
                 exec_id = self.docker.exec_create(
                     cid, ["python", config.TOOL_MAIN, f"/in/{case_id}.json"]
                 )
-                self.docker.exec_start(exec_id)  # bloquea hasta que la tool termina
+                # Bloquea hasta que la tool termina. El timeout corta un
+                # sandbox colgado: con lotes de cientos de execs, uno que no
+                # vuelve no puede quedarse con la corrida entera.
+                self.docker.exec_start(
+                    exec_id, timeout=config.SANDBOX["timeout_s"]
+                )
                 t_b = time.monotonic_ns()
                 info = self.docker.exec_inspect(exec_id) or {}
                 cpu_after = poller.result["cpu_ms"] if poller else None
                 resp = self._response(case_id)
                 rec["per_request"].append({
                     "case_id": case_id,
+                    "source": slot.get("source"),
+                    "cycle": slot.get("cycle"),
                     "exec_ms": _ms(t_a, t_b),
                     "exit_code": info.get("ExitCode"),
                     "ok": bool(resp and resp.get("ok")),
@@ -374,15 +392,18 @@ class SandboxRunner:
         done = len(rec["per_request"])
         total = _ms(t0, t_rm1)
         rec.update({
-            "ok": done == len(case_ids) and bool(case_ids) and rec["error"] is None,
+            "ok": done == len(slots) and bool(slots) and rec["error"] is None,
+            "requests": len(slots),
             "boot_ms": _ms(t_boot0, t_boot1),
             "service_ms": _ms(t_boot1, t_end),
             "teardown_ms": _ms(t_rm0, t_rm1),
             "total_ms": total,
-            "per_req_ms": round(total / len(case_ids), 3) if case_ids and total else None,
+            "per_req_ms": round(total / len(slots), 3) if total else None,
             "cpu_ms_total": round(metrics["cpu_ms"], 3) if metrics.get("cpu_ms") else None,
             "mem_peak_mb": round(metrics["mem_peak_mb"], 2) if metrics.get("mem_peak_mb") else None,
             "mem_source": metrics.get("mem_source"),
-            "failures": sum(1 for r in rec["per_request"] if not r["ok"]),
+            # los pedidos que no llegaron a ejecutarse también son fallos
+            "failures": sum(1 for r in rec["per_request"] if not r["ok"])
+            + (len(slots) - done),
         })
         return rec

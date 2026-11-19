@@ -54,23 +54,46 @@ def pick_cases(requests, limit=None):
     return out
 
 
-def prepare_inputs(run_dir, cases, triage_by_id):
-    """Escribe /in/<id>.json: es lo único que ve la tool."""
-    for req in cases:
-        triage = triage_by_id.get(req["id"])
-        if triage and triage.get("category"):
-            category, resumen = triage["category"], triage.get("resumen")
-        else:  # sin etapa LLM: se usa la etiqueta del dataset como respaldo
-            category = req["categoria_esperada"]
-            resumen = req["texto"][:160]
+def build_sequence(cases, total, triage_by_id):
+    """Secuencia concreta de `total` pedidos, ciclando la selección del dataset.
+
+    El dataset tiene 66 casos, pero un lote de régimen necesita cientos de
+    pedidos: se recorre la misma selección estratificada las veces que haga
+    falta. Como se cicla el orden ya estratificado, el mix por categoría se
+    conserva, y cada pedido guarda de qué caso del dataset salió.
+
+    Una vuelta completa usa los ids originales; a partir de la segunda se
+    sufija con el número de ciclo (`req-001-c1`), porque el nombre termina
+    siendo una ruta dentro del sandbox y no puede repetirse. La tool sólo
+    acepta `[a-z0-9-]`, así que el sufijo respeta esa regla.
+    """
+    sequence = []
+    for index in range(total):
+        req = cases[index % len(cases)]
+        cycle = index // len(cases)
+        triage = triage_by_id.get(req["id"]) or {}
+        sequence.append({
+            "case_id": req["id"] if cycle == 0 else f"{req['id']}-c{cycle}",
+            "source": req["id"],
+            "cycle": cycle,
+            # sin etapa LLM: se usa la etiqueta del dataset como respaldo
+            "category": triage.get("category") or req["categoria_esperada"],
+            "resumen": triage.get("resumen") or req["texto"][:160],
+        })
+    return sequence
+
+
+def prepare_inputs(run_dir, sequence):
+    """Escribe /in/<case_id>.json: es lo único que ve la tool."""
+    for slot in sequence:
         payload = {
             "schema": "helpdesk.tool.v1",
-            "case_id": req["id"],
-            "category": category,
-            "resumen": resumen,
+            "case_id": slot["case_id"],
+            "category": slot["category"],
+            "resumen": slot["resumen"],
             "ts_client": 0,
         }
-        (run_dir / "in" / f"{req['id']}.json").write_text(
+        (run_dir / "in" / f"{slot['case_id']}.json").write_text(
             json.dumps(payload, ensure_ascii=False), encoding="utf-8"
         )
 
@@ -85,31 +108,33 @@ def run_cold(runners, case_ids, reps, emit):
                 emit(rec)
 
 
-def run_warm(runners, case_ids, reps, emit):
+def run_warm(runners, sequence, reps, emit):
     for rep in range(reps):
         for name, runner in runners.items():
-            rec = runner.warm_batch(case_ids)
+            rec = runner.warm_batch(sequence)
             rec.update({"rep": rep, "runner": name, "phase": "warm"})
             emit(rec)
 
 
-def run_amort(runners, case_ids, sizes, reps, emit):
+def run_amort(runners, sequence, sizes, reps, emit):
     for size in sizes:
         for rep in range(reps):
             for name, runner in runners.items():
-                rec = runner.warm_batch(case_ids[:size])
+                rec = runner.warm_batch(sequence[:size])
                 rec.update({"rep": rep, "runner": name, "phase": "amort",
                             "batch": size})
                 emit(rec)
 
 
 # ----------------------------------------------------------- agregación
-def _row(runtime, phase, per_req, boot, cpu, mem, failures, batch=None, runs=0):
+def _row(runtime, phase, per_req, boot, cpu, mem, failures,
+         batch=None, runs=0, reqs=None):
     s = stats.summarize(per_req)
     return {
         "runtime": runtime,
         "phase": phase,
         "batch": batch,
+        "reqs": reqs,
         "runs": runs,
         "n": s.get("n", 0),
         "per_req_ms_median": s.get("median"),
@@ -135,7 +160,7 @@ def summarize(records, names):
                 cpu=[r["cpu_ms"] for r in ok if r["cpu_ms"]],
                 mem=[r["mem_peak_mb"] for r in ok if r["mem_peak_mb"]],
                 failures=len(cold) - len(ok),
-                runs=len(cold),
+                runs=len(cold), reqs=1,
             ))
 
         warm = [r for r in records if r["phase"] == "warm" and r["runner"] == name]
@@ -149,6 +174,7 @@ def summarize(records, names):
                 mem=[r["mem_peak_mb"] for r in ok if r["mem_peak_mb"]],
                 failures=sum(r["failures"] for r in warm),
                 runs=len(warm),
+                reqs=max((r.get("requests") or 0) for r in warm),
             ))
 
         for size in sorted({r["batch"] for r in records
@@ -164,12 +190,13 @@ def summarize(records, names):
                 mem=[r["mem_peak_mb"] for r in ok if r["mem_peak_mb"]],
                 failures=sum(r["failures"] for r in batch),
                 batch=size, runs=len(batch),
+                reqs=max((r.get("requests") or 0) for r in batch),
             ))
     return rows
 
 
 def write_csv(path, rows):
-    fields = ["runtime", "phase", "batch", "runs", "n", "per_req_ms_median",
+    fields = ["runtime", "phase", "batch", "reqs", "runs", "n", "per_req_ms_median",
               "per_req_ms_p95", "per_req_ms_iqr", "boot_ms_median",
               "cpu_ms_median", "mem_peak_mb_median", "failures"]
     with open(path, "w", newline="", encoding="utf-8") as fh:

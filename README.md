@@ -47,7 +47,15 @@ Ollama. **No hay dependencias de Python**: la API de Docker se usa por el socket
 | `logs [--run ID]` | Timeline mezclado del agente y de la tool |
 
 Opciones de `bench`: `--runtimes runc,runsc,kata`, `--phase cold,warm,amort`, `--reps 20`,
-`--cases 30` (selección estratificada por categoría), `--sizes 1,2,5,10,20`.
+`--cases 30` (casos distintos, estratificado; `0` = los 66), `--per-batch 500` (pedidos por
+lote en `warm`) y `--sizes 1,2,5,10,20,50,100,200,500` (lotes de `amort`).
+
+Los lotes de `warm` y `amort` **no están limitados por el tamaño del dataset**: la selección se
+cicla las veces necesarias (500 pedidos sobre 30 casos = 17 vueltas; sobre los 66, ~8) y cada
+pedido guarda `source` (caso del dataset) y `cycle` (vuelta) en `bench.jsonl`. Los ids de la
+segunda vuelta en adelante se sufijan (`req-001-c1`) para que no colisionen en `/in` y `/out`.
+En `cold` no se cicla: es un contenedor por request y el costo unitario no depende de repetir la
+entrada; para más muestras frías se sube `--reps`.
 
 Si un runtime pedido no está registrado en Docker, se avisa y se saltea; los demás corren igual.
 
@@ -66,7 +74,7 @@ runs/20261113T134956Z-f9ba77/
 ├── out/req-001.json   # respuesta de la tool
 ├── out/req-001.eml    # correo generado
 ├── bench.jsonl        # una línea por muestra (todas las fases y métricas)
-└── summary.csv        # agregados: mediana, p95, IQR, CPU, memoria, fallos
+└── summary.csv        # agregados: mediana, p95, IQR, CPU, memoria, fallos, pedidos por lote
 ```
 
 Por qué así:
@@ -90,8 +98,8 @@ y los campos del evento. La tool agrega `case_id`, `category`, `recipient` y los
 | Fase | Diseño | Para qué |
 |---|---|---|
 | `cold` | un contenedor por request | costo del aislamiento por request (donde los runtimes difieren) |
-| `warm` | un contenedor, un `exec` por request | costo en régimen |
-| `amort` | un contenedor por lote N | punto de cruce: cuándo conviene reusar el sandbox |
+| `warm` | un contenedor, un `exec` por request (500 por defecto, ciclando el dataset) | costo en régimen |
+| `amort` | un contenedor por lote N (hasta 500) | punto de cruce: cuándo conviene reusar el sandbox |
 
 Fases cronometradas por request: `create`, `boot`, `service`, `tool`, `teardown`, `total`.
 Recursos: `cpu.stat`, `memory.peak`, `pids.peak` e `io.stat` del cgroup, muestreados **mientras el
@@ -105,6 +113,10 @@ diferencias. `runs/.../summary.csv` trae mediana, p95 e IQR: con n=20 el promedi
 ## Limitaciones (van al informe)
 
 - Un solo host y un solo kernel: los números no generalizan.
+- Los lotes grandes (`warm 500`, `amort 500`) reutilizan el dataset en ciclos: miden costo con las
+  mismas entradas repetidas y con los archivos de `/in` ya calientes en caché, no variedad de
+  tráfico. El mix por categoría se conserva porque se cicla la selección estratificada, y
+  `meta.json` registra cuántas vueltas se dieron.
 - `memory.peak` existe desde Linux 5.19. Si el kernel no lo tiene, la memoria se estima con
   `memory.current` y la columna `mem_source` lo dice. En el informe no se puede llamar "pico".
 - En Kata los contadores del cgroup describen el proceso QEMU, no el guest: es un proxy.

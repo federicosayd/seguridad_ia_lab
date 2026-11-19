@@ -247,3 +247,12 @@ Lo que cambió al escribir el código, y por qué.
 5. **`memory.peak` requiere Linux 5.19+**; si no está, se usa `memory.current` y `mem_source` lo
    declara. No se reporta como pico lo que no se midió.
 6. Se agregó `python -m agent.cli logs` para ver el timeline mezclado de agente y tool.
+7. **Los lotes de `warm` y `amort` ciclan el dataset.** El dataset tiene 66 casos y un lote de
+   régimen necesita cientos de pedidos: `--per-batch` (500 por defecto) y `--sizes` (hasta 500,
+   ampliando los lotes de §5) arman una secuencia que recorre la selección estratificada las veces
+   necesarias. La primera vuelta usa los ids originales; las siguientes se sufijan (`req-001-c1`)
+   porque el id es una ruta dentro del sandbox. `meta.json` registra casos distintos, pedidos y
+   vueltas; `bench.jsonl` guarda `source` y `cycle` por request. Consecuencia para el informe: el
+   lote mide costo con entradas repetidas y archivos de `/in` en caché, no variedad de tráfico.
+8. **El `exec` de la fase caliente tiene timeout.** `warm_batch` corta a `timeout_s` (120 s) y mata
+   el contenedor. Sin eso, un sandbox colgado con lotes de 500 pedidos bloquea la corrida entera.

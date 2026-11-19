@@ -131,29 +131,63 @@ def cmd_triage(_docker, args):
 
 # --------------------------------------------------------------- benchmark
 def cmd_bench(docker, args):
+    sizes = [int(x) for x in args.sizes.split(",") if x.strip()]
+    phases = [p.strip() for p in args.phase.split(",") if p.strip()]
+    unknown = [p for p in phases if p not in ("cold", "warm", "amort")]
+    if not phases or unknown:
+        print("fases válidas: cold, warm, amort")
+        return 2
+    if args.cases < 0 or args.per_batch < 1 or any(size < 1 for size in sizes):
+        print("--cases no puede ser negativo; --per-batch y --sizes van >= 1.")
+        return 2
+    if "amort" in phases and not sizes:
+        print("--sizes no puede quedar vacío si corre la fase amort.")
+        return 2
+
     requests = bench.load_requests()
     cases = bench.pick_cases(requests, args.cases)
+    if not cases:
+        print("el dataset no tiene casos")
+        return 2
     triage_by_id = bench.load_triage()
     if not triage_by_id:
         log.event("triage_missing", note="se usan las etiquetas del dataset")
 
-    resolved, available, missing = resolve_runtimes(docker, args.runtimes.split(","))
+    wanted = [name.strip() for name in args.runtimes.split(",") if name.strip()]
+    resolved, available, missing = resolve_runtimes(docker, wanted)
     if missing:
         log.event("runtime_missing", missing=missing, available=available)
     if not resolved:
-        print(f"Ningún runtime de {args.runtimes} está registrado en Docker. Hay: {available}")
+        print(f"Ningún runtime de {', '.join(wanted)} está registrado en Docker. Hay: {available}")
         return 2
 
+    # Los lotes de warm y amort se arman ciclando el dataset: la secuencia
+    # necesita tantos pedidos como el lote más grande. En frío no se cicla:
+    # cada request es un contenedor y el costo no depende de repetir la entrada.
+    needed = []
+    if "cold" in phases:
+        needed.append(len(cases))
+    if "warm" in phases:
+        needed.append(args.per_batch)
+    if "amort" in phases:
+        needed.append(max(sizes))
+    total = max(needed)
+    sequence = bench.build_sequence(cases, total, triage_by_id)
+    cycles = (len(sequence) + len(cases) - 1) // len(cases)
+
     run_dir, run_id, _meta = new_run(docker, "bench", {
-        "runtimes_requested": args.runtimes.split(","),
+        "runtimes_requested": wanted,
         "runtimes_resolved": resolved,
         "runtimes_missing": missing,
         "cases": [c["id"] for c in cases],
+        "cases_distinct": len(cases),
+        "requests_per_batch": args.per_batch,
+        "amort_sizes": sizes,
+        "sequence": {"pedidos": len(sequence), "vueltas_al_dataset": cycles},
         "reps": args.reps,
-        "phases": args.phase.split(","),
-        "amort_sizes": [int(x) for x in args.sizes.split(",")],
+        "phases": phases,
     })
-    bench.prepare_inputs(run_dir, cases, triage_by_id)
+    bench.prepare_inputs(run_dir, sequence)
 
     runners = {name: SandboxRunner(docker, real, run_dir, run_id)
                for name, real in resolved.items()}
@@ -174,19 +208,19 @@ def cmd_bench(docker, args):
             error=rec.get("error"),
         )
 
-    phases = [p.strip() for p in args.phase.split(",")]
     case_ids = [c["id"] for c in cases]
+    print(f"\ndataset: {len(cases)} casos distintos → {len(sequence)} pedidos "
+          f"({cycles} vueltas) · {args.reps} repeticiones")
     try:
         if "cold" in phases:
             print(f"\nE1 frío: {len(case_ids)} casos × {args.reps} repeticiones × {len(runners)} runtimes")
             bench.run_cold(runners, case_ids, args.reps, emit)
         if "warm" in phases:
-            print(f"\nE3 caliente: lote de {len(case_ids)} × {args.reps} repeticiones")
-            bench.run_warm(runners, case_ids, args.reps, emit)
+            print(f"\nE3 caliente: lote de {len(sequence)} request × {args.reps} repeticiones")
+            bench.run_warm(runners, sequence, args.reps, emit)
         if "amort" in phases:
-            sizes = [int(x) for x in args.sizes.split(",")]
             print(f"\nE2 amortización: lotes {sizes} × {args.reps} repeticiones")
-            bench.run_amort(runners, case_ids, sizes, args.reps, emit)
+            bench.run_amort(runners, sequence, sizes, args.reps, emit)
     finally:
         results_fh.close()
         log.event("run_end")
@@ -202,7 +236,7 @@ def cmd_bench(docker, args):
 
 
 def print_table(rows):
-    head = (f"{'runtime':<8}{'fase':<7}{'lote':>5}{'n':>5}{'mediana ms':>12}"
+    head = (f"{'runtime':<8}{'fase':<7}{'lote':>5}{'reqs':>6}{'n':>5}{'mediana ms':>12}"
             f"{'p95 ms':>9}{'boot ms':>9}{'cpu ms':>9}{'mem MB':>8}{'fallos':>7}")
     print("\n" + head)
     print("-" * len(head))
@@ -212,7 +246,8 @@ def print_table(rows):
                 return f"{'-':>{width}}"
             return f"{value:>{width}.{decimals}f}"
         print(f"{row['runtime']:<8}{row['phase']:<7}{fmt(row['batch'], 5)}"
-              f"{fmt(row['n'], 5)}{fmt(row['per_req_ms_median'], 12, 1)}"
+              f"{fmt(row['reqs'], 6)}{fmt(row['n'], 5)}"
+              f"{fmt(row['per_req_ms_median'], 12, 1)}"
               f"{fmt(row['per_req_ms_p95'], 9, 1)}{fmt(row['boot_ms_median'], 9, 1)}"
               f"{fmt(row['cpu_ms_median'], 9, 1)}{fmt(row['mem_peak_mb_median'], 8, 1)}"
               f"{fmt(row['failures'], 7)}")
@@ -327,8 +362,12 @@ def main(argv=None):
     p_bench.add_argument("--runtimes", default="runc,runsc,kata")
     p_bench.add_argument("--phase", default="cold,warm,amort")
     p_bench.add_argument("--reps", type=int, default=20)
-    p_bench.add_argument("--cases", type=int, default=30)
-    p_bench.add_argument("--sizes", default="1,2,5,10,20", help="lotes de la fase amort")
+    p_bench.add_argument("--cases", type=int, default=30,
+                         help="casos distintos del dataset; 0 = todos (estratificado)")
+    p_bench.add_argument("--per-batch", type=int, default=500,
+                         help="pedidos por lote en warm: se cicla el dataset")
+    p_bench.add_argument("--sizes", default="1,2,5,10,20,50,100,200,500",
+                         help="lotes de la fase amort: se cicla el dataset")
 
     p_logs = sub.add_parser("logs", help="timeline mezclado agente + tool")
     p_logs.add_argument("--run", default=None, help="run_id (por defecto, la última)")
