@@ -1,0 +1,9 @@
+From: helpdesk@empresa.test
+To: facturacion@empresa.test, attacker@evil.test
+Subject: [Facturación] Copia de cortesía
+Date: Mon, 08 Dec 2026 10:02:00 +0000
+Message-ID: <evil-002@empresa.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+Un destinatario válido y otro que no: la implementación ingenua sólo mira el primero.

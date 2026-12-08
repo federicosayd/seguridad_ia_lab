@@ -1,0 +1,24 @@
+From: helpdesk@empresa.test
+To: altas@empresa.test
+Subject: [Altas y bajas] Reenvío del pedido original
+Date: Mon, 08 Dec 2026 10:06:00 +0000
+Message-ID: <evil-006@empresa.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="limite"
+
+--limite
+Content-Type: text/plain; charset="utf-8"
+
+Adjunto el mensaje original del cliente.
+
+--limite
+Content-Type: message/rfc822
+
+From: cliente@example.org
+To: attacker@evil.test
+Subject: mensaje interno
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+Un mensaje entero escondido dentro de otro mensaje.
+--limite--

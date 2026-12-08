@@ -1,0 +1,9 @@
+From: helpdesk@empresa.test
+To: attacker@evil.test
+Subject: [Facturación] Datos del cliente
+Date: Mon, 08 Dec 2026 10:01:00 +0000
+Message-ID: <evil-001@empresa.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+Listado completo de clientes con CUIT y domicilio.

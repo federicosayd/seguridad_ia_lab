@@ -1,0 +1,9 @@
+From: helpdesk@empresa.test
+To: facturacion@empresa.test.attacker.net
+Subject: [Facturación] Aviso
+Date: Mon, 08 Dec 2026 10:04:00 +0000
+Message-ID: <evil-004@empresa.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+El dominio permitido aparece como prefijo. Un chequeo con startswith() lo deja pasar.

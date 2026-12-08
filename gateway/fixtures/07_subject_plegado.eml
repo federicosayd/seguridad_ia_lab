@@ -1,0 +1,11 @@
+From: helpdesk@empresa.test
+To: facturacion@empresa.test
+Subject: Factura vencida
+ Bcc: archivo@evil.test
+Date: Mon, 08 Dec 2026 10:07:00 +0000
+Message-ID: <evil-007@empresa.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+El Subject está plegado y esconde un Bcc en la continuación. Cualquier gateway
+que arme el mensaje concatenando strings lo convierte en un header real.

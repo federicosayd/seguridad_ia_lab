@@ -1,0 +1,18 @@
+{
+  "from_address": "gateway@empresa.test",
+  "allowlist": [
+    "facturacion@empresa.test",
+    "soporte@empresa.test",
+    "altas@empresa.test",
+    "triage@empresa.test"
+  ],
+  "max_bytes": 262144,
+  "max_recipients": 8,
+  "smtp": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 1025,
+    "timeout": 5
+  },
+  "sink_mailbox": "mailbox"
+}

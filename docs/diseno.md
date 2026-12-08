@@ -256,3 +256,29 @@ Lo que cambió al escribir el código, y por qué.
    lote mide costo con entradas repetidas y archivos de `/in` en caché, no variedad de tráfico.
 8. **El `exec` de la fase caliente tiene timeout.** `warm_batch` corta a `timeout_s` (120 s) y mata
    el contenedor. Sin eso, un sandbox colgado con lotes de 500 pedidos bloquea la corrida entera.
+
+---
+
+## 12. Gateway de salida
+
+La tool no envía: deja el `.eml` en el outbox. El gateway es el punto de control entre ese
+volumen y el mundo.
+
+- **Dominio de confianza distinto**: corre fuera del sandbox, con su propia copia de la
+  allowlist. Si compartiera el archivo de política con la tool, la tool podría editarlo y la
+  allowlist dejaría de ser una garantía.
+- **El outbox es entrada hostil**, no una bandeja de salida: puede traer headers inventados,
+  symlinks, archivos enormes o mensajes anidados.
+- **Reconstruye en vez de reenviar**: copia asunto y cuerpo, y genera From/To/Date/Message-ID.
+  Es lo que neutraliza el contrabando de headers (caso 07) sin necesitar un filtro.
+- **Rechaza el mensaje completo** si un solo destinatario no está permitido; no reparte.
+- **No borra**: mueve a `delivered/` o `quarantine/` y deja el ledger con el hash. El `move`
+  es el commit: si el proceso muere antes, el mensaje sigue en el outbox y se reintenta.
+- **Fuera del cronómetro**: se ejecuta después del benchmark, para no sumarle al `total_ms`
+  un tiempo que no depende del runtime.
+- **Dry-run**: `run --dry-run` evalúa y registra `would_deliver` / `would_block` sin enviar,
+  mover ni escribir el ledger, así se puede mostrar la decisión sin ensuciar la corrida.
+
+Límite declarado: la allowlist acota el destino, no el contenido. La exfiltración por cuerpo
+hacia una dirección permitida sigue siendo posible; lo que la acota es que el LLM no redacte
+el cuerpo (sólo categoría y resumen).

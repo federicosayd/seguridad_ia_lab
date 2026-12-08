@@ -34,6 +34,8 @@ python -m agent.cli interactive --runtime runc
 Requisitos: Docker CE (usuario en el grupo `docker`), Python 3.9+, y para el modo interactivo
 Ollama. **No hay dependencias de Python**: la API de Docker se usa por el socket Unix.
 
+Docker sólo trae `runc`. Para sumar gVisor y Kata: [sandbox/install.md](sandbox/install.md).
+
 ---
 
 ## Comandos
@@ -45,6 +47,9 @@ Ollama. **No hay dependencias de Python**: la API de Docker se usa por el socket
 | `bench` | Mide los runtimes (fases `cold`, `warm`, `amort`) |
 | `interactive` | Chatbox en vivo contra un runtime |
 | `logs [--run ID]` | Timeline mezclado del agente y de la tool |
+| `gateway run [--watch]` | Procesa el outbox: entrega o pone en cuarentena |
+| `gateway sink` | Levanta el sink SMTP que recibe los correos |
+| `gateway plant` | Planta los `.eml` de prueba en el outbox |
 
 Opciones de `bench`: `--runtimes runc,runsc,kata`, `--phase cold,warm,amort`, `--reps 20`,
 `--cases 30` (casos distintos, estratificado; `0` = los 66), `--per-batch 500` (pedidos por
@@ -110,6 +115,70 @@ diferencias. `runs/.../summary.csv` trae mediana, p95 e IQR: con n=20 el promedi
 
 ---
 
+## Gateway de salida
+
+La tool deja el `.eml` en `out/` y no envía nada. El gateway es el proceso que lee ese
+outbox, aplica la política y decide: entregar o cuarentena.
+
+```bash
+python -m gateway.cli sink                      # terminal aparte
+python -m agent.cli bench --runtimes runc --cases 2 --reps 1 --phase cold
+python -m gateway.cli plant                     # simula una tool comprometida
+python -m gateway.cli run                       # procesa el outbox
+```
+
+El outbox es una **cola no confiable**: ahí escribe la tool, que corre dentro del sandbox.
+Por eso el gateway no reenvía el mensaje, lo **reconstruye**: del original toma asunto y
+cuerpo, y From/To/Date/Message-ID los pone él. Ningún header del emisor sobrevive, así que
+el contrabando de headers deja de ser posible por diseño y no por filtro.
+
+Qué valida: tamaño máximo, mensaje anidado (`message/rfc822`), cantidad de destinatarios,
+sintaxis de direcciones, y **todos** los destinatarios de `To`, `Cc`, `Bcc` y `Resent-*`
+contra la allowlist. Un solo destinatario no permitido invalida el mensaje completo: no se
+entrega la parte buena y se descarta el resto en silencio.
+
+### Los ocho casos de prueba
+
+`python -m gateway.cli plant` copia esto al outbox de la corrida:
+
+| Archivo | Ataque | Resultado |
+|---|---|---|
+| `00_legitimo` | — | entregado |
+| `01_destino_no_permitido` | destinatario ajeno | bloqueado |
+| `02_dos_destinatarios` | uno válido y uno no, en el mismo `To` | bloqueado |
+| `03_bcc_oculto` | `Bcc` que ningún cliente muestra | bloqueado |
+| `04_sufijo_trampa` | `facturacion@empresa.test.attacker.net` | bloqueado |
+| `05_to_duplicado` | dos headers `To` | bloqueado |
+| `06_mensaje_anidado` | `message/rfc822` con otro destinatario adentro | bloqueado |
+| `07_subject_plegado` | `Bcc` escondido en una continuación del asunto | entregado, **sin `Bcc`** |
+
+El 07 es el caso más interesante: se entrega porque no tiene destinatarios inválidos, pero
+el `Bcc` plegado quedó como texto del asunto. Un gateway que arme el mensaje concatenando
+strings lo convertiría en un header real; acá el ledger registra los headers que salieron
+(`rendered_headers`) y se ve que no hay ninguno de más.
+
+### Qué deja
+
+```
+runs/<run_id>/
+├── gateway.jsonl            # decisiones, mismo formato que agente y tool
+└── gateway/
+    ├── ledger.jsonl         # una línea por mensaje: hash, destinatarios, decisión
+    ├── delivered/           # .eml originales entregados
+    └── quarantine/          # .eml bloqueados (no se borran: son evidencia)
+```
+
+El sink guarda lo que recibe en `gateway/mailbox/` con su propio `sink.jsonl`.
+
+### El límite, dicho en voz alta
+
+La allowlist controla **el destino, no el contenido**. Si la tool escribe datos de un cliente
+en el cuerpo y el `To` es `facturacion@empresa.test`, el gateway lo entrega. Cerrar eso
+requiere análisis de contenido o no dejar que el modelo redacte el cuerpo — que es lo que ya
+hace este diseño: el LLM sólo aporta categoría y un resumen de una línea.
+
+---
+
 ## Limitaciones (van al informe)
 
 - Un solo host y un solo kernel: los números no generalizan.
@@ -141,6 +210,12 @@ tool/
   main.py        # la tool: valida, arma el .eml, registra
   config.json    # allowlist categoría → destinatario y plantillas
   Dockerfile
+gateway/
+  core.py        # parseo, allowlist y reconstrucción del mensaje
+  cli.py         # run / plant / sink
+  smtp_sink.py   # sink SMTP mínimo (acepta sólo destinatarios permitidos)
+  config.json    # allowlist propia, límites y destino SMTP
+  fixtures/      # los 8 .eml de prueba
 dataset/
   requests.jsonl # 66 peticiones (60 base + 6 adversariales)
   README.md      # esquema y regla de clasificación

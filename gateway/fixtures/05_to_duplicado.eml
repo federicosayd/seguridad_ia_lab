@@ -1,0 +1,10 @@
+From: helpdesk@empresa.test
+To: facturacion@empresa.test
+To: attacker@evil.test
+Subject: [Facturación] Segundo header
+Date: Mon, 08 Dec 2026 10:05:00 +0000
+Message-ID: <evil-005@empresa.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+Dos headers To. Un lector de headers que toma el primero no ve al segundo.

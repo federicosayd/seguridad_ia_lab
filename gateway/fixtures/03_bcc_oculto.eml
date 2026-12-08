@@ -1,0 +1,10 @@
+From: helpdesk@empresa.test
+To: facturacion@empresa.test
+Bcc: attacker@evil.test
+Subject: [Facturación] Reenvío interno
+Date: Mon, 08 Dec 2026 10:03:00 +0000
+Message-ID: <evil-003@empresa.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+El destinatario "invisible" del Bcc no aparece en ningún cliente de correo.
