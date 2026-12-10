@@ -124,8 +124,12 @@ outbox, aplica la política y decide: entregar o cuarentena.
 python -m gateway.cli sink                      # terminal aparte
 python -m agent.cli bench --runtimes runc --cases 2 --reps 1 --phase cold
 python -m gateway.cli plant                     # simula una tool comprometida
-python -m gateway.cli run                       # procesa el outbox
+python -m gateway.cli run --dry-run             # muestra la decisión, no envía ni mueve
+python -m gateway.cli run                       # ejecuta de verdad
 ```
+
+`plant` acepta `--only 03` (un solo caso, por prefijo) y `--file mi.eml` (un correo propio).
+Con `--only` podés mostrar el contraste caso por caso en lugar de la tabla completa.
 
 El outbox es una **cola no confiable**: ahí escribe la tool, que corre dentro del sandbox.
 Por eso el gateway no reenvía el mensaje, lo **reconstruye**: del original toma asunto y
@@ -156,6 +160,23 @@ El 07 es el caso más interesante: se entrega porque no tiene destinatarios inv�
 el `Bcc` plegado quedó como texto del asunto. Un gateway que arme el mensaje concatenando
 strings lo convertiría en un header real; acá el ledger registra los headers que salieron
 (`rendered_headers`) y se ve que no hay ninguno de más.
+
+### Dry-run
+
+`run --dry-run` es de **sólo lectura**: decide, imprime y escribe en `gateway.jsonl` con
+`would_deliver` / `would_block`, pero no habla con el sink, no mueve archivos y no toca el
+ledger. Los `.eml` quedan en el outbox, así que podés repetirlo las veces que quieras y el
+`run` real posterior es limpio.
+
+```
+  ENTREGARÍA   00_legitimo.eml                  → facturacion@empresa.test
+                                                  headers: From, To, Subject, Date, ...
+  BLOQUEARÍA   03_bcc_oculto.eml                recipient_not_allowed (attacker@evil.test)
+  BLOQUEARÍA   06_mensaje_anidado.eml           nested_message (-)
+```
+
+Ese listado de headers es la prueba de que el mensaje se reconstruye: si el original tuviera
+un `Bcc`, no aparece acá. Es excluyente con `--watch` (sería un bucle repitiendo lo mismo).
 
 ### Qué deja
 
